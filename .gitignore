@@ -23,10 +23,14 @@ data/*
 *.pem
 *.key
 
-# Never commit real IPA packages or partial downloads
+# Never commit real IPA packages or partial downloads (released as GitHub assets only)
 *.ipa
 *.ipa.part
 *.part
+
+# Native iOS build output (the SDK and toolchain live outside the repo)
+ios/build/
+ios/build/**
 
 # Editors / OS
 .DS_Store
