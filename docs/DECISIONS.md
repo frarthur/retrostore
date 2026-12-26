@@ -1,6 +1,8 @@
 # Design decisions
 
-Each section records a decision, the reasoning, and alternatives that were rejected. The guiding constraints were: **iOS 9.3.5 Safari compatibility**, **no macOS/Xcode**, **offline usability**, **testability**, and a **small maintainable stack**.
+Each section records a decision, the reasoning, and alternatives that were rejected. The guiding constraints were: **iOS 9.3.5 compatibility** (Safari for the web UI, UIKit for the native app), **no macOS/Xcode**, **offline usability**, **testability**, and a **small maintainable stack**.
+
+> v0.1 shipped as a web app (D1). v0.2.0 keeps the web UI and backend and adds a native, installable IPA companion app: see **D23–D26** at the end of this document.
 
 ---
 
@@ -16,6 +18,8 @@ Each section records a decision, the reasoning, and alternatives that were rejec
 - *On-device-only HTML file* — no shared LAN server, no archive API proxying, no SSH installs.
 
 **Trade-offs:** the server must be reachable on the LAN, and the app is not usable away from home without a reachable server.
+
+> **Partially superseded by D23 (v0.2.0):** the web app remains supported and is still served at `/`, but RetroStore is now also shipped as a native, installable IPA (UIKit / Objective-C) built on Linux without Xcode. The “no macOS/Xcode” constraint was solved by a Linux cross-build toolchain rather than by giving up on a native app.
 
 ---
 
@@ -295,3 +299,83 @@ Also: for empty queries IA lists curated items (`legacyiosapparchive`, `misc-32-
 **Why:** The main use case is a handful of small period games, and re-downloading 30–100 MB over archive links is slow. Manual cleanup (`rm -rf data/cache/ipas`) is documented.
 
 **Rejected:** Automatic eviction (risk of deleting a package needed for retry, more settings) — a candidate for a future version with a disk budget.
+
+---
+
+## D23 — Native installable IPA companion app, in Objective-C + UIKit, alongside the web app
+
+**Decision:** Keep the FastAPI backend and the ES5 web UI exactly as they are, and add a second client: a native iOS app (“RetroStore”, bundle id `com.frarthur.retrostore`, deployment target iOS 9.0, `armv7` only) written in Objective-C with ARC and programmatic UIKit (no storyboards, xibs or Swift). It talks to the same LAN HTTP API (`/api/health`, `/api/providers`, `/api/search`, `/api/apps/…`, `/api/install`, `/api/jobs…`, `/api/device/…`) and is packaged as `dist/RetroStore-<version>.ipa`.
+
+**Why:** v0.1 answered the “retro App Store on iOS 9” need with a home-screen web app, but the user actually wanted **an IPA they can install on the device** like an app from the App Store. A native app gives a real home-screen presence, native navigation, native text fields/keyboard and scroll physics on A5 hardware, and no dependency on Safari 9 layout quirks. Keeping the web UI costs nothing (the backend is unchanged) and preserves a desktop browser fallback.
+
+Objective-C + UIKit was chosen over Swift because every iOS 9-era runtime detail is directly available in the 9.3 SDK headers, no Swift runtime libraries need to be embedded (Swift 5+ toolchains no longer target iOS 9/armv7 well or at all), and a 19-file Objective-C app links to a ~430 KB Mach-O with only UIKit/Foundation/CoreGraphics/libobjc/libSystem. Programmatic views avoid the nib/storyboard compiler (`ibtool`), which is not available in a Linux clang + ld64 toolchain, and make the whole UI reviewable as source. The default server URL (`http://192.168.1.28:8000`, the docs' LAN example) is editable and persisted in `NSUserDefaults`; the first launch opens the server setup screen; unreachable servers show a French error state with “Réessayer” and “Réglages du serveur”.
+
+**Rejected:**
+- *WKWebView / UIWebView wrapper around the existing web UI* — still needs a native shell, icons, signing and the same toolchain, but adds a second web engine to debug on iOS 9, breaks the “real app” feel, and offers nothing over the Safari home-screen version already shipped in v0.1. The user explicitly asked for an installable app, not a browser container.
+- *Building on-device (Theos/clang on the jailbroken iPad)* — slow and fragile on A5 hardware, needs an SDK and toolchain installed on the device, and cannot be validated reproducibly; the build machine is the PC anyway.
+- *Requiring macOS + Xcode* — no macOS exists in this environment; the build must be reproducible on Linux/WSL and in CI. Xcode would still need a developer certificate or ad-hoc signing for AppSync devices.
+- *Swift* — Swift toolchains that support iOS 9 are old and unmaintained, Swift runtime embedding bloats the IPA, and `ibtool`-free programmatic UI is equally easy in Objective-C.
+- *React Native / Flutter / Capacitor* — no viable iOS 9 + armv7 support, large runtimes, and a JavaScript bridge for an app that is mostly native lists and forms.
+- *Shared C/C++ core with the Python backend* — the API contract is small and stable (JSON over HTTP); duplicating a thin client is simpler than a cross-language core.
+
+**Trade-offs:** two clients to keep in sync with the API (guarded by `tests/test_ios_app.py` string/contract checks and the existing API tests); the native app still needs the LAN server, like the web app.
+
+---
+
+## D24 — Linux cross-build: clang + cctools-port ld64 + TAPI + ldid against theos iPhoneOS9.3.sdk
+
+**Decision:** Build the IPA on Linux/WSL without Xcode:
+
+- **Compiler:** Ubuntu `clang` 21 (`-target armv7-apple-ios9.0 -isysroot iPhoneOS9.3.sdk -fobjc-arc -fblocks -O2 -Wall -Wextra`).
+- **Linker:** Apple’s `ld64` ported by [cctools-port](https://github.com/tpoechtrager/cctools-port) (cctools 1035.1.102 / ld64 957.1), built once into `/opt/ios-toolchain` together with [apple-libtapi](https://github.com/tpoechtrager/apple-libtapi) 1100.0.11 (needed to read the SDK’s `.tbd` stubs) and `swift-corelibs-libdispatch` (ld64 parallelism).
+- **Pseudo-signing:** [Procursus ldid](https://github.com/ProcursusTeam/ldid) v2.1.5 (`ldid -S`), an ad-hoc signature accepted by AppSync Unified on the target devices.
+- **SDK:** `theos/sdks` `iPhoneOS9.3.sdk`. Two gaps in its text stubs are patched idempotently by `scripts/ios_patch_sdk_tbd.py`: `Foundation.tbd` omits iOS 7–9 Objective-C classes such as `NSURLSession`, `NSURLSessionConfiguration`, `NSMutableURLRequest`, `NSHTTPURLResponse` (added to `objc-classes`), and `libSystem.B.tbd` re-exports `liblaunch.dylib` whose stub is missing (empty stub created).
+- **Packaging:** `Payload/RetroStore.app` is zipped into `dist/RetroStore-<version>.ipa`; `scripts/verify_ios_ipa.py` validates the plist, icons/launch images, Mach-O (32-bit armv7 `MH_EXECUTE` + PIE, `LC_VERSION_MIN_IPHONEOS 9.0`, cryptid 0, linked dylibs, embedded CodeDirectory) and ZIP layout.
+- Everything is scripted: `scripts/setup_ios_toolchain.sh` (one-time, root) and `scripts/build_ios.sh` / `ios/Makefile` (per build).
+
+**Why:** LLD’s Mach-O linker (`ld64.lld`) **cannot link armv7**: [LLVM D150544](https://reviews.llvm.org/D150544) removed the partially supported 32-bit ARM backend in LLVM 17. Ubuntu 26.04 ships lld 17–21 (all reject `-arch armv7`); an older Ubuntu 22.04 lld 14 accepts the architecture flag but fails on real relocation records (`VANILLA relocation must be extern…`). Apple’s ld64 from cctools-port is the only maintained Linux-hosted Mach-O linker with working armv7 support, and it understands the TAPI `.tbd` files after building libtapi. ldid ad-hoc signing is the standard jailbreak distribution path: the target devices run AppSync Unified 116.0 and `ipainstaller` 3.4.1, which install fakesigned/unsigned IPAs without an Apple developer certificate.
+
+**Rejected:**
+- *Theos as the build system* — Theos still relies on the same clang + ld64 + ldid pieces on Linux; it adds a dependency and hides flags, while a ~90-line Makefile is transparent and enough for one app.
+- *ld64.lld from a newer LLVM* — armv7 support was removed; lld 14 is incomplete (relocation errors).
+- *osxcross / macOS SDK* — heavier, requires Apple SDK redistribution questions, and its ld64 is the same cctools-port code.
+- *No ldid (unsigned binary)* — AppSync Unified can install unsigned IPAs, but `ldid -S` is cheap, conventional for jailbreak tooling and lets the verifier assert an embedded CodeDirectory; without it the binary looks less like a regular app to some tools.
+- *Building on GitHub Actions macOS runners* — possible in principle, but local reproducibility matters and free runners have no signing identity; our Linux build runs anywhere.
+
+**Trade-offs:** the toolchain build takes ~10–15 minutes once (mostly libtapi and libdispatch); `ld64` prints harmless “built for iOS, but linking in .tbd file … built for iOS Simulator” warnings caused by the multi-platform stubs, which the Makefile filters. The SDK patch is required for any app using `NSURLSession` with this SDK and is documented in the setup script.
+
+---
+
+## D25 — Native client architecture: shared API, app-wide job poller, privacy-preserving device form
+
+**Decision:** The app is a three-tab `UITabBarController` (Boutique, File, Appareil):
+
+- **RSAPIClient** is the single `NSURLSession` JSON client. One request core builds URLs via `RSURLBuilder` (RFC 3986 percent-encoding, ordered query pairs matching the web UI: `q`, `provider`, `page`, `per_page`, `compatible`), maps `NSURLErrorDomain` codes and `{"detail": …}` bodies to French `NSError` messages, and returns typed models (`RSModels`) with defensive parsing (null-tolerant, number/string coercion).
+- **RSJobMonitor** polls `GET /api/jobs?limit=60` app-wide (1.1 s while any job is active, 5 s idle, 6 s after an error, paused when the app is not active) and posts `RSJobsDidChangeNotification`; the tab bar badge and the File list both derive from it. The detail screen additionally polls `/api/jobs/{job_id}` every 1.1 s while its own job is active so progress keeps updating in place.
+- **First launch / server settings:** `RSSettings` stores only the normalised server URL in `NSUserDefaults` (default `http://192.168.1.28:8000`). First launch presents the settings screen modally; “Tester la connexion” calls `GET /api/health` against the *typed* URL (not the saved one) and reports version, providers and device backend. The Store and Device tabs show an explicit “Serveur injoignable” state with “Réessayer” and “Réglages du serveur”.
+- **Store:** `UISearchBar`, horizontally scrolling provider chips (Tous / Démo / Legacy Store / Internet Archive), a `UISwitch` “Compatibles iOS 9 (32-bit)” (on by default), paginated `per_page=12` search with infinite scroll plus a “Charger la suite” footer, a table header for result counts/notes/provider errors (so Internet Archive’s “ignored while compat filter active” note is shown exactly as on the web), and icon loading through `RSImageLoader` (NSCache 24 MB/160 images, in-flight dedupe, cleared on server change) against the backend’s icon proxy.
+- **Detail:** mirrors the web logic for installability (compatible / incompatible / unknown / non-installable), posts `{provider, app_id}` to `/api/install`, then shows the job card (status tag, progress bar, message, error, inspection summary, Filza instructions on `transferred`, install target on `completed`, cancel/retry/file buttons). Metadata, description, horizontal screenshots and the optional source link (opened in Safari) follow the same schema defaults as the web UI.
+- **Device:** status card rebuilt from `GET /api/device/status?refresh=1` (label, backend, message, architecture, iOS version, jailbreak, Cydia, Filza, ipainstaller, AppSync, free space, Documents writable, notes) and the mock/SSH form (`GET/PUT /api/device/config`, `POST /api/device/test`) with the same French validation messages as the web UI. The password field is write-only: left blank it is omitted from the payload (server keeps the previous one), it is never stored in `NSUserDefaults`, never logged (`NSLog` is not used anywhere) and never displayed back.
+- **Look & feel:** original RetroStore palette (`#12172B` ink, `#FF6B3D` orange, `#2FBF9F` mint, paper `#F4ECD8`), Avenir Next + Menlo, bordered cards, pixel-art app icons/launch images/tab icons generated procedurally by `scripts/generate_ios_assets.py` from `retrostore.pngtools` (no third-party artwork), programmatic Auto Layout with `UIStackView` (iOS 9+), self-sizing table cells, keyboard-aware forms.
+- **URL scheme:** uses the backend’s proxied media URLs (`/api/apps/{provider}/{id}/icon`, `/screenshot/{i}`) so the iOS 9 device never talks TLS to archives.
+
+**Rejected:**
+- *Offline cache / Core Data sync* — the backend already caches metadata and media; a local mirror adds complexity without solving the main use case (device must reach the server to install anyway).
+- *Native SSH/SFTP client on the device* — iOS 9 lacks a usable SSH stack without bundling one, and installing an app over itself is fragile; the server-side Paramiko pipeline stays authoritative.
+- *Background job polling with `NSURLSession` background sessions* — unnecessary: transfers must stay in the foreground per D17/manual checklist.
+- *WebView for the device/settings screens* — native forms give proper keyboard types, secure password entry and validation.
+
+---
+
+## D26 — v0.2.0 release process: IPA as a GitHub release asset, version lockstep, hermetic tests
+
+**Decision:** Bump every version marker to `0.2.0` (`pyproject.toml`, `retrostore/__init__.py`, `retrostore/util.py` user agent, web asset query strings/footer, `ios/RetroStore/Info.plist`, the native client’s user agent), add `tests/test_ios_app.py` (version consistency, Info.plist contract, icon/launch image dimensions, crafted Mach-O fixtures for the IPA verifier, synthetic IPA validation, French UI string coverage, no-logging/no-password-persistence checks, build-script wiring, SDK patch idempotence), and publish `dist/RetroStore-0.2.0.ipa` as a GitHub Release asset on tag `v0.2.0`.
+
+**Why:** Users need a downloadable IPA without cloning or installing a toolchain. Build outputs must not live in git (`dist/`, `*.ipa`, `ios/build/` are gitignored), so the release asset is the distribution channel. Lockstep version markers keep the health endpoint, web footer and native bundle version aligned, and the test suite enforces it.
+
+**Rejected:**
+- *Committing the IPA* — binary in git history, stale artefacts, and the repo already ignores `*.ipa`.
+- *A separate release branch/tag for the app* — one product, one version; the backend and both clients ship together.
+- *Building the IPA in CI only* — CI has no iOS toolchain; the verifier tests run on Linux without the toolchain, and the build is a single scripted command.
+
+**Trade-offs:** the machine that cuts a release needs the one-time toolchain from D24; the IPA is unsigned for App Store distribution by design (AppSync Unified target).
