@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Virtual environments (Linux .venv, optional native Windows .venv-win)
+.venv/
+.venv-*/
+.venv-win/
+
+# Runtime data: SQLite cache, downloaded IPA packages, extracted icons
+data/*
+!data/.gitkeep
+
+# Secrets / local configuration
+.env
+.env.*
+*.pem
+*.key
+
+# Never commit real IPA packages or partial downloads
+*.ipa
+*.ipa.part
+*.part
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

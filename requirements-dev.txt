@@ -1,0 +1,3 @@
+-r requirements.txt
+pytest==9.2.0
+esprima==4.0.1

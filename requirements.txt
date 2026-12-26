@@ -1,0 +1,8 @@
+# Runtime dependencies (pinned; tested on Python 3.14 / Linux and Windows)
+fastapi==0.168.5
+uvicorn[standard]==0.58.0
+httpx==0.29.0
+# Paramiko 4+/5+ removed ssh-rsa (SHA-1) support required by iOS 9 OpenSSH.
+paramiko==3.5.1
+# cryptography 45+ removed TripleDES, still needed by Paramiko 3.5 for 3des-cbc.
+cryptography==44.0.3

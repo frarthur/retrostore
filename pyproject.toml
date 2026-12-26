@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retrostore"
+version = "0.1.0"
+description = "Self-hosted retro App Store for jailbroken 32-bit iOS 9 devices"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "frarthur" }]
+dependencies = [
+  "fastapi>=0.115,<1.0",
+  "uvicorn[standard]>=0.30,<1.0",
+  "httpx>=0.27,<1.0",
+  "paramiko>=3.4,<4.0",
+  "cryptography>=43,<45",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "esprima==4.0.1",
+]
+
+[project.scripts]
+retrostore = "retrostore.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["retrostore*"]
+
+[tool.setuptools.package-data]
+retrostore = ["demo_apps.json", "static/*", "static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+  # Starlette 1.11 warns that its httpx-based TestClient will move to httpx2.
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
+markers = [
+  "live: tests that hit real public archive APIs (skipped unless RETROSTORE_LIVE_TESTS=1)",
+]

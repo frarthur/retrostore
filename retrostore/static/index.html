@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <title>RetroStore — La boutique rétro pour iOS 9</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="RetroStore">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#101426">
+  <meta name="description" content="RetroStore : boutique rétro auto-hébergée pour installer des applications compatibles iOS 9 32 bits sur iPad mini et iPod touch jailbreakés.">
+  <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
+  <link rel="apple-touch-icon" sizes="152x152" href="/static/img/apple-touch-icon-152.png">
+  <link rel="apple-touch-icon" sizes="120x120" href="/static/img/apple-touch-icon-120.png">
+  <link rel="apple-touch-icon" sizes="76x76" href="/static/img/apple-touch-icon-76.png">
+  <link rel="apple-touch-icon" sizes="57x57" href="/static/img/apple-touch-icon-57.png">
+  <link rel="icon" type="image/png" href="/static/img/favicon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/style.css?v=0.1.0">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar" id="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#/" id="brandLink" aria-label="RetroStore, accueil">
+          <img class="brand-logo" src="/static/img/icon-192.png" width="44" height="44" alt="">
+          <span class="brand-text">
+            <span class="brand-name">Retro<span class="brand-accent">Store</span></span>
+            <span class="brand-tag">L'App Store des anciens</span>
+          </span>
+        </a>
+        <a class="device-chip device-chip-unknown" id="deviceChip" href="#/device" title="Voir l'état de l'appareil">
+          <span class="chip-dot" id="deviceChipDot"></span>
+          <span class="chip-text">
+            <span class="chip-label">Appareil</span>
+            <span class="chip-value" id="deviceChipValue">Vérification…</span>
+          </span>
+        </a>
+      </div>
+      <div class="search-row">
+        <form class="search-form" id="searchForm" action="#" method="get" role="search">
+          <label class="visually-hidden" for="searchInput">Rechercher une application</label>
+          <input class="search-input" id="searchInput" name="q" type="search" placeholder="Rechercher une app…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" maxlength="120">
+          <button class="btn btn-primary search-btn" id="searchButton" type="submit">Rechercher</button>
+        </form>
+      </div>
+      <nav class="main-nav" id="mainNav" aria-label="Navigation principale">
+        <a class="nav-item" href="#/" data-nav="store" id="navStore">Boutique</a>
+        <a class="nav-item" href="#/jobs" data-nav="jobs" id="navJobs">File d'installation <span class="nav-badge" id="queueBadge">0</span></a>
+        <a class="nav-item" href="#/device" data-nav="device" id="navDevice">Appareil</a>
+      </nav>
+    </header>
+
+    <main class="main" id="main" role="main">
+      <div id="view" class="view">
+        <div class="loading-card">
+          <span class="pixel-spinner"></span>
+          <p>Chargement de RetroStore…</p>
+        </div>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span class="footer-brand">RetroStore <span class="footer-version">v0.1.0</span></span>
+        <span class="footer-sep">·</span>
+        <span>Auto-hébergé sur votre réseau local</span>
+        <span class="footer-sep">·</span>
+        <span>Archives tierces indexées, aucun binaire hébergé</span>
+      </div>
+    </footer>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <noscript>
+      <div class="noscript">RetroStore a besoin de JavaScript (XHR compatible Safari 9) pour fonctionner.</div>
+    </noscript>
+  </div>
+  <script src="/static/app.js?v=0.1.0"></script>
+</body>
+</html>
