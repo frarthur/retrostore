@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
+from retrostore import __version__
 from retrostore.api import create_app
 from retrostore.db import SQLiteCache
 from retrostore.devices.base import DeviceOfflineError
@@ -50,7 +51,7 @@ def test_health_providers_and_static_frontend(make_settings):
         body = health.json()
         assert body["status"] == "ok"
         assert body["name"] == "RetroStore"
-        assert body["version"] == "0.1.0"
+        assert body["version"] == __version__
         assert body["providers"] == ["demo"]
         assert body["active_jobs"] == 0
         assert body["device_backend"] == "mock"

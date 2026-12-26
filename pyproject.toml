@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "retrostore"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-hosted retro App Store for jailbroken 32-bit iOS 9 devices"
 readme = "README.md"
 requires-python = ">=3.11"

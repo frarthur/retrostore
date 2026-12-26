@@ -41,7 +41,7 @@ Legacy Store (<https://legacystore.app>) is a community preservation archive of 
 | Icon / screenshots | URLs from `icon_url` and selected screenshot `shots[].url` | media cache on disk | Fetched through RetroStore's proxy endpoints. |
 | Package | `GET /ipa/<ipa_id>` → `302` to `https://ia*.us.archive.org/.../*.ipa` | job IPA cache | Followed by the download manager with redirects enabled. |
 
-All requests use `User-Agent: RetroStore/0.1.0 (+https://github.com/frarthur/retrostore)`. Search/detail metadata is cached in SQLite; remote icons/screenshots are cached on disk and served via local HTTP.
+All requests use `User-Agent: RetroStore/0.2.0 (+https://github.com/frarthur/retrostore)`. Search/detail metadata is cached in SQLite; remote icons/screenshots are cached on disk and served via local HTTP.
 
 ### Normalisation
 

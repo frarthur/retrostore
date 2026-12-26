@@ -1,13 +1,14 @@
 # Architecture
 
-RetroStore is a single Python process that serves an iOS 9 friendly single-page frontend and a JSON API, runs a small background job queue, and talks to archive providers and the jailbroken device. Everything is local to one machine on a trusted LAN.
+RetroStore is a single Python process that serves an iOS 9 friendly single-page frontend and a JSON API, runs a small background job queue, and talks to archive providers and the jailbroken device. Two clients talk to the same API over the LAN: the v0.1 **web UI** (Safari / home-screen standalone) and, since v0.2.0, the **native UIKit app** shipped as an IPA (`ios/`, see section 8). Everything is local to one machine on a trusted LAN.
 
 ```text
 ┌──────────────────────────────┐        HTTP (plain, LAN)        ┌──────────────────────────────────────────────┐
 │ iPad mini / iPod touch 5     │  GET /, /static/*, /api/*        │ FastAPI + uvicorn  (retrostore/api.py)        │
-│ iOS 9.3.5 Safari (standalone)│  XHR polling /api/jobs           │  - SPA shell + JSON API                       │
-│ ES5 app.js, flexbox CSS only │ ───────────────────────────────▶ │  - aggregate search (asyncio.gather)          │
-└──────────────────────────────┘                                 │  - media proxy/cache  /api/apps/.../icon      │
+│ A) Safari / standalone web UI│  XHR polling /api/jobs           │  - SPA shell + JSON API                       │
+│ B) Native RetroStore.app     │  NSURLSession JSON + polling     │  - aggregate search (asyncio.gather)          │
+│    (UIKit, armv7, iOS 9+)    │ ───────────────────────────────▶ │  - media proxy/cache  /api/apps/.../icon      │
+└──────────────────────────────┘                                 │  - device config/status (in memory)           │
                                                                  │  - device config/status (in memory)           │
                                                                  └───────────────┬──────────────────────────────┘
                                                                                  │
@@ -127,7 +128,7 @@ Pipeline in `_run_job()`:
 1. **Cache check** — target path `data/cache/ipas/<sha256(provider|app_id|download_url|version)[:32]>.ipa`. If present, inspect it (`verify_crc` configurable); a valid file sets `cache_hit=True` and skips the download. Corrupt files are deleted and re-downloaded.
 2. **Acquire package**:
    - `download_url` starting with `demo://` → call the provider's `materialize_ipa()` (synthetic package).
-   - Otherwise `httpx.Client.stream("GET", url, follow_redirects=True)` with dedicated connect/read timeouts and `RetroStore/0.1.0` User-Agent. Bytes go to `<target>.ipa.part` in 64 KiB chunks. The expected size comes from `Content-Length`, falling back to the provider's `size`. Exceeding `max_download_bytes` (2 GiB default) aborts. A final size mismatch, empty body, HTTP error or timeout fails with a stable `error_code` (`too_large`, `size_mismatch`, `empty_download`, `http_error`, `download_timeout`, `download_failed`). Partial files are always removed; success renames into place atomically (`os.replace`).
+   - Otherwise `httpx.Client.stream("GET", url, follow_redirects=True)` with dedicated connect/read timeouts and `RetroStore/0.2.0` User-Agent. Bytes go to `<target>.ipa.part` in 64 KiB chunks. The expected size comes from `Content-Length`, falling back to the provider's `size`. Exceeding `max_download_bytes` (2 GiB default) aborts. A final size mismatch, empty body, HTTP error or timeout fails with a stable `error_code` (`too_large`, `size_mismatch`, `empty_download`, `http_error`, `download_timeout`, `download_failed`). Partial files are always removed; success renames into place atomically (`os.replace`).
 3. **Verify + inspect** (`ipa.py`): ZIP open/CRC (`testzip()`), `Info.plist` parsing, Mach-O header parsing, largest icon extraction. Invalid archives fail as `invalid_ipa` and the cached file is removed. Extracted icons are written to the icon cache.
 4. **Compatibility gate**: `armv7` must be present and `MinimumOSVersion ≤ 9.3.5`. Failure raises `IncompatibleIpaError` (`incompatible_ipa`) **before** DeviceManager is called; the job still carries the inspection summary for transparency. This is the authoritative check for every provider (including Internet Archive and even Legacy Store, which is already filtered).
 5. **Device install**: `DeviceManager.install()` picks the current backend. Transfer callbacks update progress at most every ~120 ms; stage callbacks switch status to `installing`.
@@ -188,7 +189,7 @@ Paramiko is pinned to **3.5.1** and `cryptography` to **44.0.3**: Paramiko 4+/5+
 
 ## 7. Frontend (`retrostore/static/`)
 
-- `index.html`: French `lang="fr"`, viewport, `apple-mobile-web-app-capable`, `black-translucent` status bar, `apple-mobile-web-app-title`, five `apple-touch-icon` sizes, `manifest.webmanifest`, local CSS/JS with `?v=0.1.0`. No inline event handlers, no external links in markup.
+- `index.html`: French `lang="fr"`, viewport, `apple-mobile-web-app-capable`, `black-translucent` status bar, `apple-mobile-web-app-title`, five `apple-touch-icon` sizes, `manifest.webmanifest`, local CSS/JS with `?v=0.2.0`. No inline event handlers, no external links in markup.
 - `app.js`: one strict-mode IIFE, only `var`/`function`, ES5 array/string methods, `XMLHttpRequest` via a single `api(method, url, body, callback, timeout)` helper with a manual JS timeout (does not rely on `xhr.timeout`), JSON parsing, hash routing (`#/`, `#/app/{provider}/{id}`, `#/jobs`, `#/device`), delegated click handling on `#view` via `data-action`, direct `onchange`/`onsubmit` handlers. Escapes every dynamic value with `escapeHtml` before inserting HTML; descriptions become escaped paragraphs; source links are restricted to `/^https?:\/\//`.
 - Views: store (hero only on first empty-query page, filters, notices, card grid, pager, empty state), detail (badges, install button with disabled state and explanation, metadata table, compatibility box, horizontal screenshot scroller), jobs (cards with progress bar, status, error box, inspection box, remote path, cancel/retry), device (status card + configuration form + test result).
 - Polling: `refreshJobs()` runs on boot and when opening the queue; while any job is active, `setInterval(pollJobs, 1100)` polls `/api/jobs`; polling stops when `active=0`. The header badge shows the active count. Install submits and navigates to `#/jobs`.
@@ -196,7 +197,51 @@ Paramiko is pinned to **3.5.1** and `cryptography` to **44.0.3**: Paramiko 4+/5+
 - Standalone handling: `window.navigator.standalone` adds `.standalone` to `<body>`, which adds 20 px top padding under the translucent status bar. Sticky footer layout uses a `100vh` flex column shell.
 - Offline behaviour: if Legacy Store/IA are unreachable, aggregate search still returns Demo results and displays provider errors; Demo works with no network.
 
-## 8. Security boundaries
+## 8. Native iOS client (`ios/`, v0.2.0)
+
+`ios/RetroStore/` is a programmatic UIKit app (Objective-C, ARC, no storyboards/xibs/Swift) for 32-bit `armv7` iOS 9.0+ devices (iPad mini 1, iPod touch 5). Bundle id `com.frarthur.retrostore`, version read from `ios/RetroStore/Info.plist`. `Info.plist` allows cleartext LAN HTTP via `NSAppTransportSecurity.NSAllowsArbitraryLoads`, declares `UIRequiredDeviceCapabilities = [armv7]`, device family 1+2, four `CFBundleIcons*` groups, and relies on loose `Default*.png` launch images.
+
+```text
+┌────────────────────────── RSRootTabBarController (UITabBarController) ───────────────────────────┐
+│  Boutique (UINavigationController)     File (UINavigationController)     Appareil                 │
+│  RSStoreViewController                 RSJobsViewController              RSDeviceViewController    │
+│   ├─ UISearchBar / provider chips      ├─ RSJobCell (progress, actions)  ├─ status card             │
+│   ├─ compat UISwitch                   └─ RSJobMonitor-driven            └─ mock/SSH form (test/save)│
+│   ├─ RSAppCell + RSImageLoader                                                     │              │
+│   └─ RSAppDetailViewController ──► job panel polling /api/jobs/{id}                │              │
+│        (install → POST /api/install, screenshots, metadata, source link)           │              │
+└────────────────────────────────────────────────────────────────────────────────────┼──────────────┘
+                    │  RSAPIClient (NSURLSession, French NSError mapping)              │
+                    ▼                                                                  ▼
+   RSJobMonitor (GET /api/jobs?limit=60; 1.1 s active / 5 s idle)          RSServerSettingsViewController
+   → tab badge + File list + notifications                                 (GET /api/health, NSUserDefaults URL)
+```
+
+**Modules** (`ios/RetroStore/`): `RSAPIClient` (single request core + typed endpoints), `RSURLBuilder` (URL normalisation/percent-encoding/ordered query pairs), `RSSettings` (server URL in `NSUserDefaults`, default `http://192.168.1.28:8000`, posts `RSServerDidChangeNotification`), `RSModels` (defensive JSON parsing for `AppRecord`, `RSSearchResponse`, `RSJob`, `RSDeviceStatus`, `RSDeviceConfig`, …), `RSFormatter` (French bytes/date/label formatting), `RSJobMonitor`, `RSImageLoader` (NSCache + in-flight dedupe, cleared on server change), `RSTheme`/`RSViews` (palette, tags, flow layout, cards, buttons, progress bar, empty/loading/error state, remote image view, form fields), and the view controllers/cells listed above.
+
+**API usage** (identical to the web UI, verified against `api.py`/`models.py` by `tests/test_ios_app.py`):
+
+| Screen | Calls |
+| --- | --- |
+| First launch / `Serveur` | `GET /api/health` against the typed URL (test), save normalised URL locally |
+| Boutique | `GET /api/providers` (chips, fallback list if unreachable), `GET /api/search?q=&provider=&page=&per_page=12&compatible=1|0` |
+| Détail | `GET /api/apps/{provider}/{app_id}`, icons/screenshots via `/api/apps/.../icon` and `/screenshot/{i}`, `POST /api/install {provider, app_id}`, `GET /api/jobs/{id}` polling, `POST /api/jobs/{id}/cancel` |
+| File | app-wide `GET /api/jobs?limit=60`, `POST /api/jobs/{id}/cancel`, `POST /api/install` for retry |
+| Appareil | `GET /api/device/config`, `PUT /api/device/config`, `GET /api/device/status?refresh=1`, `POST /api/device/test` |
+
+**Behaviour notes:**
+
+- The first launch (no saved server URL) presents `RSServerSettingsViewController` modally (“Connexion au serveur”); the URL is tested against the typed value, then persisted. Unreachable servers produce a French error state with “Réessayer” and “Réglages du serveur” on the Store and File tabs.
+- The Store mirrors the web semantics: Internet Archive is skipped by the backend when `compatible=1` and its explanatory note is displayed in the table header (along with provider errors); the empty-state hint explains switching to “Toutes compatibilités” for Internet Archive. Pagination is automatic near the bottom of the list plus a “Charger la suite” footer (blocked after a failure until tapped again).
+- Detail installability, notes and button labels follow the web rules (`compatible === false` or `installable === false` disables installation; unknown compatibility installs after analysis). The job panel shows status, progress, message, error, inspection summary, Filza instructions for `transferred`, device label for `completed`, and cancel/retry buttons.
+- Device password handling matches D15: the field is write-only, omitted when empty (server keeps previous password), never stored in `NSUserDefaults`, never logged (`NSLog` is not used in the app) and never displayed back.
+- The app polls in the foreground only (`applicationDidBecomeActive` starts, `applicationWillResignActive` stops `RSJobMonitor`); iOS background execution is intentionally not used because installs must stay in the foreground.
+
+**Cross-build pipeline (Linux/WSL, no Xcode):** `ios/Makefile` compiles each `.m` with `clang -target armv7-apple-ios9.0 -isysroot $IOS_SDK_PATH -fobjc-arc -fblocks -O2 -Wall -Wextra -Wno-unused-parameter`, links with cctools-port `ld64` (`-arch armv7 -platform_version ios 9.0 9.3.5 -syslibroot $SDK … -framework UIKit -framework Foundation -framework CoreGraphics -lobjc -lSystem`), fakesigns with `ldid -S`, copies `Info.plist` + `Resources/*.png` into `Payload/RetroStore.app`, zips it to `dist/RetroStore-<version>.ipa`, and validates both bundle and IPA with `scripts/verify_ios_ipa.py`. `scripts/build_ios.sh` downloads the SDK if missing, patches its TBD stubs (idempotent `scripts/ios_patch_sdk_tbd.py`) and invokes the Makefile; `scripts/setup_ios_toolchain.sh` builds libtapi, libdispatch, cctools-port ld64, Procursus ldid and the SDK once. Assets are generated procedurally by `scripts/generate_ios_assets.py` (`retrostore.pngtools.generate_logo_icon` + custom RGBA tab icons and launch images). Details and rejected alternatives: D23–D26 in [DECISIONS.md](DECISIONS.md).
+
+**Verification limits:** the IPA is validated structurally (Info.plist, 33 PNGs with exact dimensions, Mach-O `armv7` 32-bit `MH_EXECUTE` + PIE, `LC_VERSION_MIN_IPHONEOS 9.0`, cryptid 0, linked dylibs, embedded CodeDirectory identifier, ZIP layout/exec bit). It is not executed in a simulator (no iOS runtime on Linux); on-device checks are listed in [IOS9-TESTING.md](IOS9-TESTING.md).
+
+## 9. Security boundaries
 
 - Trusted-LAN tool: no user accounts, plain HTTP, permissive CORS not needed (same-origin only).
 - No archive credentials or API keys exist; only public read-only endpoints are called.
