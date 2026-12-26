@@ -8,7 +8,7 @@ import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-USER_AGENT = "RetroStore/0.1.0 (+https://github.com/frarthur/retrostore)"
+USER_AGENT = "RetroStore/0.2.0 (+https://github.com/frarthur/retrostore)"
 TARGET_IOS = "9.3.5"
 
 
