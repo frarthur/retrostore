@@ -36,8 +36,12 @@
 @property (nonatomic, assign) BOOL testing;
 @property (nonatomic, assign) BOOL saving;
 @property (nonatomic, assign) BOOL hasLoaded;
+@property (nonatomic, assign) BOOL configLoaded;
 @property (nonatomic, copy, nullable) NSString *loadedServerURL;
 @property (nonatomic, assign) NSUInteger statusSeq;
+@property (nonatomic, assign) NSUInteger configSeq;
+@property (nonatomic, assign) NSUInteger actionSeq;
+@property (nonatomic, assign) BOOL saveStatusFollowUp;
 @end
 
 @implementation RSDeviceViewController
@@ -83,6 +87,7 @@
     [self renderStatusCard];
     [self updateServerLabel];
     [self toggleFields];
+    [self refreshButtonsEnabled];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(keyboardWillChange:)
@@ -101,7 +106,7 @@
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     NSString *current = [RSSettings sharedSettings].serverURLString;
-    if (!self.hasLoaded || self.loadedServerURL == nil || ![self.loadedServerURL isEqualToString:current]) {
+    if (!self.hasLoaded || !self.configLoaded || self.loadedServerURL == nil || ![self.loadedServerURL isEqualToString:current]) {
         [self loadConfigAndStatus];
     }
 }
@@ -316,7 +321,7 @@
     }
 
     RSButton *refresh = [RSButton buttonWithTitle:@"Rafraîchir" style:RSButtonStyleGhost];
-    refresh.enabled = !self.loadingStatus;
+    refresh.enabled = !self.loadingStatus && !self.testing && !self.saving;
     [refresh addTarget:self action:@selector(refreshStatusTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addArrangedSubview:refresh];
     [card setNeedsLayout];
@@ -420,9 +425,12 @@
     self.resultBox.hidden = text.length == 0;
 }
 
-- (void)setButtonsEnabled:(BOOL)enabled {
-    self.testButton.enabled = enabled;
-    self.saveButton.enabled = enabled;
+/// Test/Save are only usable once the current server configuration has been loaded and no
+/// request is in flight — never PUT an empty form that would wipe the server's SSH settings.
+- (void)refreshButtonsEnabled {
+    BOOL ready = self.configLoaded && self.config != nil && !self.loadingStatus && !self.testing && !self.saving;
+    self.testButton.enabled = ready;
+    self.saveButton.enabled = ready;
 }
 
 #pragma mark - Network
@@ -430,30 +438,33 @@
 - (void)loadConfigAndStatus {
     self.loadedServerURL = [RSSettings sharedSettings].serverURLString;
     self.hasLoaded = YES;
+    self.configSeq += 1;
+    NSUInteger seq = self.configSeq;
     self.loadingStatus = YES;
     self.statusError = nil;
     [self updateServerLabel];
+    [self refreshButtonsEnabled];
     [self renderStatusCard];
-    [self setButtonsEnabled:NO];
 
     __weak typeof(self) weakSelf = self;
     [[RSAPIClient sharedClient] deviceConfigWithCompletion:^(RSDeviceConfig * _Nullable config, NSError * _Nullable error) {
         RSDeviceViewController *strongSelf = weakSelf;
-        if (strongSelf == nil) {
-            return;
+        if (strongSelf == nil || seq != strongSelf.configSeq) {
+            return; // stale response (server changed or a newer reload started)
         }
         if (error != nil || config == nil) {
             strongSelf.loadingStatus = NO;
+            strongSelf.configLoaded = NO;
             strongSelf.statusError = error ?: [NSError errorWithDomain:RSErrorDomain
                                                                   code:RSErrorCodeInvalidResponse
                                                               userInfo:@{NSLocalizedDescriptionKey: @"Configuration illisible."}];
-            [strongSelf setButtonsEnabled:YES];
+            [strongSelf refreshButtonsEnabled];
             [strongSelf renderStatusCard];
             return;
         }
         strongSelf.config = config;
+        strongSelf.configLoaded = YES;
         [strongSelf applyConfig:config];
-        [strongSelf setButtonsEnabled:YES];
         [strongSelf loadStatusWithRefresh:YES];
     }];
 }
@@ -462,7 +473,7 @@
     self.statusSeq += 1;
     NSUInteger seq = self.statusSeq;
     self.loadingStatus = YES;
-    [self setButtonsEnabled:NO];
+    [self refreshButtonsEnabled];
     [self renderStatusCard];
 
     __weak typeof(self) weakSelf = self;
@@ -478,17 +489,32 @@
             strongSelf.status = status;
             strongSelf.statusError = nil;
         }
-        [strongSelf setButtonsEnabled:YES];
+        if (strongSelf.saveStatusFollowUp) {
+            strongSelf.saveStatusFollowUp = NO;
+            if (error == nil && status != nil) {
+                BOOL good = [status isReachableState];
+                NSMutableString *text = [NSMutableString stringWithFormat:@"Réglages enregistrés. %@ · %@",
+                                         good ? @"Test réussi" : @"Test en échec", status.label ?: @"État inconnu"];
+                if (status.message.length > 0) {
+                    [text appendFormat:@"\n%@", status.message];
+                }
+                [strongSelf showResultText:text kind:(good ? 1 : 2)];
+            } else {
+                NSString *message = error.localizedDescription ?: @"Le serveur RetroStore ne répond pas.";
+                [strongSelf showResultText:[NSString stringWithFormat:@"Réglages enregistrés, mais le test de l'appareil a échoué.\n%@", message] kind:2];
+            }
+        }
+        [strongSelf refreshButtonsEnabled];
         [strongSelf renderStatusCard];
     }];
 }
 
 - (void)refreshStatusTapped {
-    if (self.loadingStatus) {
+    if (self.loadingStatus || self.testing || self.saving) {
         return;
     }
     self.statusError = nil;
-    if (self.config == nil) {
+    if (!self.configLoaded || self.config == nil) {
         // The initial config fetch failed earlier: reload config + status together.
         [self loadConfigAndStatus];
         return;
@@ -509,17 +535,19 @@
         return;
     }
     self.testing = YES;
-    [self setButtonsEnabled:NO];
+    self.actionSeq += 1;
+    NSUInteger seq = self.actionSeq;
+    [self refreshButtonsEnabled];
     [self showResultText:@"Test de connexion en cours…" kind:0];
 
     __weak typeof(self) weakSelf = self;
     [[RSAPIClient sharedClient] testDeviceConfig:payload completion:^(RSDeviceStatus * _Nullable status, NSError * _Nullable error) {
         RSDeviceViewController *strongSelf = weakSelf;
-        if (strongSelf == nil) {
-            return;
+        if (strongSelf == nil || seq != strongSelf.actionSeq) {
+            return; // stale response (server changed meanwhile)
         }
         strongSelf.testing = NO;
-        [strongSelf setButtonsEnabled:YES];
+        [strongSelf refreshButtonsEnabled];
         if (error != nil || status == nil) {
             NSString *message = error.localizedDescription ?: @"Le serveur RetroStore ne répond pas.";
             [strongSelf showResultText:[NSString stringWithFormat:@"Test impossible.\n%@", message] kind:2];
@@ -564,41 +592,55 @@
         return;
     }
     self.saving = YES;
-    [self setButtonsEnabled:NO];
+    self.saveStatusFollowUp = NO;
+    self.actionSeq += 1;
+    NSUInteger seq = self.actionSeq;
+    [self refreshButtonsEnabled];
     [self showResultText:@"Enregistrement des réglages…" kind:0];
 
     __weak typeof(self) weakSelf = self;
     [[RSAPIClient sharedClient] updateDeviceConfig:payload completion:^(RSDeviceConfig * _Nullable config, NSError * _Nullable error) {
         RSDeviceViewController *strongSelf = weakSelf;
-        if (strongSelf == nil) {
-            return;
+        if (strongSelf == nil || seq != strongSelf.actionSeq) {
+            return; // stale response (server changed meanwhile)
         }
         strongSelf.saving = NO;
         if (error != nil || config == nil) {
-            [strongSelf setButtonsEnabled:YES];
+            [strongSelf refreshButtonsEnabled];
             NSString *message = error.localizedDescription ?: @"Le serveur RetroStore ne répond pas.";
             [strongSelf showResultText:[NSString stringWithFormat:@"Enregistrement impossible.\n%@", message] kind:2];
             RSShowAlert(strongSelf, @"Enregistrement impossible", message);
             return;
         }
         strongSelf.config = config;
+        strongSelf.configLoaded = YES;
         [strongSelf applyConfig:config];
         strongSelf.passwordField.textField.text = @"";
-        [strongSelf showResultText:@"Réglages enregistrés. Test de l'appareil…" kind:0];
+        strongSelf.saveStatusFollowUp = YES;
+        [strongSelf showResultText:@"Enregistrement des réglages… Test de l'appareil…" kind:0];
         [strongSelf loadStatusWithRefresh:YES];
     }];
 }
 
 - (void)serverDidChange:(NSNotification *)notification {
     (void)notification;
+    // Invalidate every in-flight response from the previous server.
+    self.configSeq += 1;
+    self.statusSeq += 1;
+    self.actionSeq += 1;
     self.config = nil;
+    self.configLoaded = NO;
     self.status = nil;
     self.statusError = nil;
     self.loadingStatus = NO;
+    self.testing = NO;
+    self.saving = NO;
+    self.saveStatusFollowUp = NO;
     self.hasLoaded = NO;
     self.loadedServerURL = nil;
     self.resultBox.hidden = YES;
     [self updateServerLabel];
+    [self refreshButtonsEnabled];
     if (self.isViewLoaded && self.view.window != nil) {
         [self loadConfigAndStatus];
     }
@@ -630,9 +672,26 @@
         if (textField.window == nil) {
             return;
         }
-        CGRect rect = [textField convertRect:textField.bounds toView:self.scrollView];
-        [self.scrollView scrollRectToVisible:CGRectInset(rect, 0.0, -90.0) animated:YES];
+        [self scrollFieldIntoView:textField];
     });
+}
+
+/// Scrolls the scroll view manually so the field clears the keyboard (scrollRectToVisible:
+/// ignores contentInset on iOS 9).
+- (void)scrollFieldIntoView:(UIView *)field {
+    CGRect rect = [field convertRect:field.bounds toView:self.scrollView];
+    CGFloat bottomInset = self.scrollView.contentInset.bottom;
+    CGFloat visibleHeight = self.scrollView.bounds.size.height - bottomInset;
+    CGFloat targetY = self.scrollView.contentOffset.y;
+    if (CGRectGetMaxY(rect) + 16.0 > targetY + visibleHeight) {
+        targetY = CGRectGetMaxY(rect) + 16.0 - visibleHeight;
+    }
+    if (CGRectGetMinY(rect) - 12.0 < targetY) {
+        targetY = CGRectGetMinY(rect) - 12.0;
+    }
+    CGFloat maxY = MAX(0.0, self.scrollView.contentSize.height + bottomInset - self.scrollView.bounds.size.height);
+    targetY = MAX(0.0, MIN(targetY, maxY));
+    [self.scrollView setContentOffset:CGPointMake(0.0, targetY) animated:YES];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {

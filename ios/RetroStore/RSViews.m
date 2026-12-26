@@ -24,24 +24,36 @@
     return self;
 }
 
+- (void)setTextInsets:(UIEdgeInsets)textInsets {
+    _textInsets = textInsets;
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsLayout];
+}
+
+// Canonical padded-UILabel behaviour: the text rect (used for drawing, intrinsic size
+// and sizeThatFits:) is inset, and preferredMaxLayoutWidth is reduced accordingly so
+// multiline text wraps at the padded width instead of being clipped by one line.
+- (CGRect)textRectForBounds:(CGRect)bounds limitedToNumberOfLines:(NSInteger)numberOfLines {
+    UIEdgeInsets insets = self.textInsets;
+    CGRect rect = [super textRectForBounds:UIEdgeInsetsInsetRect(bounds, insets) limitedToNumberOfLines:numberOfLines];
+    rect.origin.x -= insets.left;
+    rect.origin.y -= insets.top;
+    rect.size.width += insets.left + insets.right;
+    rect.size.height += insets.top + insets.bottom;
+    return rect;
+}
+
 - (void)drawTextInRect:(CGRect)rect {
     [super drawTextInRect:UIEdgeInsetsInsetRect(rect, self.textInsets)];
 }
 
-- (CGSize)intrinsicContentSize {
-    CGSize size = [super intrinsicContentSize];
-    if (size.width == UIViewNoIntrinsicMetric || size.height == UIViewNoIntrinsicMetric) {
-        return size;
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat available = self.bounds.size.width - self.textInsets.left - self.textInsets.right;
+    if (available > 0.0 && fabs(self.preferredMaxLayoutWidth - available) > 0.5) {
+        self.preferredMaxLayoutWidth = available;
+        [super layoutSubviews];
     }
-    return CGSizeMake(size.width + self.textInsets.left + self.textInsets.right,
-                      size.height + self.textInsets.top + self.textInsets.bottom);
-}
-
-- (CGSize)sizeThatFits:(CGSize)size {
-    CGFloat width = size.width - self.textInsets.left - self.textInsets.right;
-    CGSize inner = [super sizeThatFits:CGSizeMake(MAX(0.0, width), size.height)];
-    return CGSizeMake(inner.width + self.textInsets.left + self.textInsets.right,
-                      inner.height + self.textInsets.top + self.textInsets.bottom);
 }
 
 @end
@@ -431,17 +443,28 @@
         [_stack addArrangedSubview:_secondaryButton];
 
         UILayoutGuide *margins = self.layoutMarginsGuide;
+        // Fix the stack width to the available width so multiline labels wrap predictably;
+        // the stack's centre alignment keeps glyphs, buttons and spinner centred.
         [NSLayoutConstraint activateConstraints:@[
             [_stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor constant:-12.0],
             [_stack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
-            [_stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:margins.leadingAnchor constant:8.0],
-            [_stack.trailingAnchor constraintLessThanOrEqualToAnchor:margins.trailingAnchor constant:-8.0],
+            [_stack.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor constant:8.0],
+            [_stack.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor constant:-8.0],
         ]];
         // Buttons should never exceed a comfortable reading width.
         [_primaryButton.widthAnchor constraintLessThanOrEqualToConstant:320.0].active = YES;
         [_secondaryButton.widthAnchor constraintLessThanOrEqualToConstant:320.0].active = YES;
     }
     return self;
+}
+
+- (void)layoutSubviews {
+    CGFloat available = MAX(0.0, self.bounds.size.width - 48.0);
+    if (available > 0.0 && fabs(self.messageLabel.preferredMaxLayoutWidth - available) > 0.5) {
+        self.messageLabel.preferredMaxLayoutWidth = available;
+        [self.messageLabel invalidateIntrinsicContentSize];
+    }
+    [super layoutSubviews];
 }
 
 - (void)showLoadingWithMessage:(NSString *)message {

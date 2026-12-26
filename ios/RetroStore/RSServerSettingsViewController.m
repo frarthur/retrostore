@@ -272,6 +272,33 @@
 
 #pragma mark - UITextFieldDelegate
 
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (textField.window == nil) {
+            return;
+        }
+        [self scrollFieldIntoView:textField];
+    });
+}
+
+/// Scrolls manually so the URL field clears the keyboard (scrollRectToVisible: ignores
+/// contentInset on iOS 9). On the 320×568 iPod touch the field sits right under the keyboard.
+- (void)scrollFieldIntoView:(UIView *)field {
+    CGRect rect = [field convertRect:field.bounds toView:self.scrollView];
+    CGFloat bottomInset = self.scrollView.contentInset.bottom;
+    CGFloat visibleHeight = self.scrollView.bounds.size.height - bottomInset;
+    CGFloat targetY = self.scrollView.contentOffset.y;
+    if (CGRectGetMaxY(rect) + 16.0 > targetY + visibleHeight) {
+        targetY = CGRectGetMaxY(rect) + 16.0 - visibleHeight;
+    }
+    if (CGRectGetMinY(rect) - 12.0 < targetY) {
+        targetY = CGRectGetMinY(rect) - 12.0;
+    }
+    CGFloat maxY = MAX(0.0, self.scrollView.contentSize.height + bottomInset - self.scrollView.bounds.size.height);
+    targetY = MAX(0.0, MIN(targetY, maxY));
+    [self.scrollView setContentOffset:CGPointMake(0.0, targetY) animated:YES];
+}
+
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [textField resignFirstResponder];
     return YES;

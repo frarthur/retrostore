@@ -36,7 +36,7 @@ Native, installable IPA companion app for RetroStore (plus the unchanged web UI 
 
 - Offline pytest suite: **148 passed, 2 skipped** (was 134 passed, 2 skipped; +14 native-app tests).
 - Native sources: 19 `.m` files compile with `-Wall -Wextra`, **0 warnings**; link against the iPhoneOS9.3 SDK with cctools-port `ld64-957.1`; `ldid -S` signature embedded.
-- `dist/RetroStore-0.2.0.ipa`: 37 entries (35 files), 249 036 bytes; `scripts/verify_ios_ipa.py` OK (bundle id `com.frarthur.retrostore`, version 0.2.0, min iOS 9.0, Mach-O `armv7` 32-bit `MH_EXECUTE`+PIE, `LC_VERSION_MIN_IPHONEOS 9.0`/SDK 9.3.5, cryptid 0, dylibs UIKit/Foundation/CoreGraphics/libobjc/libSystem/CoreFoundation, CodeDirectory id `RetroStore`).
+- `dist/RetroStore-0.2.0.ipa`: 37 entries (35 files), 253 579 bytes (executable 434 944 bytes); `scripts/verify_ios_ipa.py` OK (bundle id `com.frarthur.retrostore`, version 0.2.0, min iOS 9.0, Mach-O `armv7` 32-bit `MH_EXECUTE`+PIE, `LC_VERSION_MIN_IPHONEOS 9.0`/SDK 9.3.5, cryptid 0, dylibs UIKit/Foundation/CoreGraphics/libobjc/libSystem/CoreFoundation, CodeDirectory id `RetroStore`).
 - **Not verified on device:** the iPad mini (`192.168.1.42`) was unreachable (asleep/off Wi-Fi) during the release build, so the IPA was not installed or launched on real hardware; see `docs/IOS9-TESTING.md` for the exact install commands and manual checklist. The app was not run in a simulator (no iOS runtime on Linux).
 - Web UI and backend behaviour unchanged apart from the version bump; v0.1 live verifications were not repeated against the live archives.
 

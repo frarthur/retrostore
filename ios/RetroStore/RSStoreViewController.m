@@ -43,6 +43,7 @@ static const NSInteger RSStorePerPage = 12;
 @property (nonatomic, strong, nullable) NSError *lastError;
 @property (nonatomic, strong, nullable) RSSearchResponse *lastResponse;
 @property (nonatomic, assign) NSUInteger searchSeq;
+@property (nonatomic, assign) NSUInteger providersSeq;
 @property (nonatomic, copy, nullable) NSString *loadedServerURL;
 @property (nonatomic, assign) CGFloat lastTableHeaderWidth;
 @property (nonatomic, strong) UIImage *placeholderImage;
@@ -326,11 +327,13 @@ static const NSInteger RSStorePerPage = 12;
 }
 
 - (void)loadProviders {
+    self.providersSeq += 1;
+    NSUInteger seq = self.providersSeq;
     __weak typeof(self) weakSelf = self;
     [[RSAPIClient sharedClient] providersWithCompletion:^(RSProviderList * _Nullable list, NSError * _Nullable error) {
         RSStoreViewController *strongSelf = weakSelf;
-        if (strongSelf == nil) {
-            return;
+        if (strongSelf == nil || seq != strongSelf.providersSeq) {
+            return; // stale response (newer request or server changed)
         }
         if (error == nil && list.providers.count > 0) {
             strongSelf.providers = list.providers;
@@ -346,6 +349,7 @@ static const NSInteger RSStorePerPage = 12;
         self.loadedServerURL = nil;
         return;
     }
+    self.providersSeq += 1; // invalidate an in-flight /api/providers response from the old server
     self.providers = [self fallbackProviders];
     self.targetIos = @"9.3.5";
     self.providerId = @"all";
@@ -385,6 +389,9 @@ static const NSInteger RSStorePerPage = 12;
         self.tableView.tableFooterView = nil;
         self.loadMoreButton = nil;
         [self.tableView reloadData];
+        if (self.tableView.contentOffset.y > 0.0) {
+            [self.tableView setContentOffset:CGPointZero animated:NO];
+        }
         [self rebuildTableHeader];
         [self updateStateView];
     } else {
@@ -517,6 +524,7 @@ static const NSInteger RSStorePerPage = 12;
         }
         countText = [countText stringByAppendingFormat:@" · page %ld", (long)response.page];
         UILabel *summary = RSLabel(countText, RSFont(12.5, UIFontWeightSemibold), RSMutedColor(), 0);
+        summary.preferredMaxLayoutWidth = width - 24.0;
         [items addObject:summary];
     }
 
@@ -532,6 +540,7 @@ static const NSInteger RSStorePerPage = 12;
         box.layer.cornerRadius = 10.0;
         box.layer.masksToBounds = YES;
         box.text = [lines componentsJoinedByString:@"\n"];
+        box.preferredMaxLayoutWidth = width - 24.0 - 22.0;
         [items addObject:box];
     }
 
@@ -547,6 +556,7 @@ static const NSInteger RSStorePerPage = 12;
         box.layer.cornerRadius = 10.0;
         box.layer.masksToBounds = YES;
         box.text = [lines componentsJoinedByString:@"\n"];
+        box.preferredMaxLayoutWidth = width - 24.0 - 22.0;
         [items addObject:box];
     }
 
@@ -569,6 +579,11 @@ static const NSInteger RSStorePerPage = 12;
         [stack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
         [stack.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-4.0],
     ]];
+    // Lay the header out at its final width first: iOS 9 multiline labels only report
+    // their wrapped height after a layout pass (or an explicit preferredMaxLayoutWidth).
+    header.frame = CGRectMake(0, 0, width, 10.0);
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
     CGSize fitting = [header systemLayoutSizeFittingSize:CGSizeMake(width, 0.0)
                                withHorizontalFittingPriority:UILayoutPriorityRequired
                                      verticalFittingPriority:UILayoutPriorityFittingSizeLevel];

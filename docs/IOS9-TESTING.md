@@ -91,7 +91,7 @@ Environment: WSL2 Ubuntu 26.04, `clang` 21.1.8 (compile only), cctools-port `ld6
 | Link | `Mach-O armv7 executable, flags:<NOUNDEFS\|DYLDLINK\|TWOLEVEL\|PIE>`; linked: UIKit, Foundation, CoreGraphics, libobjc.A.dylib, libSystem.B.dylib, CoreFoundation; `LC_VERSION_MIN_IPHONEOS version 9.0 sdk 9.3.5`; `LC_ENCRYPTION_INFO cryptid 0`; `LC_MAIN` present |
 | Signature | `ldid -S`: CodeDirectory v=20400, identifier `RetroStore`, hashes sha1+sha256, embedded (`LC_CODE_SIGNATURE`) |
 | Bundle | `Payload/RetroStore.app`: Info.plist, executable (0755), 33 PNGs; `verify_ios_ipa.py --bundle` OK |
-| IPA | `dist/RetroStore-0.2.0.ipa`, 249 036 bytes, 37 ZIP entries (2 directories + 35 files), deflate, execute bits preserved, no `__MACOSX`/`.DS_Store`, entries all under `Payload/RetroStore.app/`; `unzip -t` clean; `verify_ios_ipa.py --ipa` OK |
+| IPA | `dist/RetroStore-0.2.0.ipa`, 253 579 bytes (executable 434 944 bytes), 37 ZIP entries (2 directories + 35 files), deflate, execute bits preserved, no `__MACOSX`/`.DS_Store`, entries all under `Payload/RetroStore.app/`; `unzip -t` clean; `verify_ios_ipa.py --ipa` OK |
 | Python suite | **148 passed, 2 skipped** (14 new native-app tests; existing 134 unchanged in behaviour, test_api version assertion now compares `retrostore.__version__`) |
 | Physical iPad mini (`192.168.1.42`) | **Unreachable during the release build** (ping: destination host unreachable / ARP incomplete, TCP 22 closed) — the IPA was **not installed or launched on a device**. Exact install commands are in [section 5](#5-install-the-ipa-on-the-ipad--ipod-touch) |
 | iPod touch 5 | Not reachable in this environment — not installed |

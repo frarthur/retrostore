@@ -112,6 +112,9 @@ static const NSTimeInterval RSJobPollErrorInterval = 6.0;
 }
 
 - (void)refreshNow {
+    // A forced refresh supersedes any pending scheduled poll.
+    [self.timer invalidate];
+    self.timer = nil;
     if (self.refreshing) {
         self.needsRefresh = YES;
         return;

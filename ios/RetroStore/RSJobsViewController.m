@@ -17,6 +17,8 @@
 @property (nonatomic, assign) BOOL loaded;
 @property (nonatomic, assign) CGFloat lastHeaderWidth;
 @property (nonatomic, strong) UIImage *placeholderImage;
+@property (nonatomic, copy, nullable) NSString *lastSignature;
+@property (nonatomic, assign) BOOL refreshPending;
 @end
 
 @implementation RSJobsViewController
@@ -99,11 +101,29 @@
 }
 
 - (void)refreshPulled {
+    self.refreshPending = YES;
     [[RSJobMonitor sharedMonitor] refreshNow];
-    // The monitor posts RSJobsDidChangeNotification when the request finishes; end the spinner then.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self.refreshControl endRefreshing];
+    // The monitor posts RSJobsDidChangeNotification when its request finishes; the spinner
+    // is ended in reloadFromMonitor. Safety net in case the monitor is stopped meanwhile.
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        RSJobsViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && strongSelf.refreshPending) {
+            strongSelf.refreshPending = NO;
+            [strongSelf.refreshControl endRefreshing];
+        }
     });
+}
+
+- (NSString *)signatureForJobs:(NSArray<RSJob *> *)jobs error:(NSError *)error loaded:(BOOL)loaded {
+    NSMutableString *signature = [NSMutableString stringWithFormat:@"L%ld|E%ld|%@|", (long)loaded, (long)error.code, error.localizedDescription ?: @""];
+    for (RSJob *job in jobs) {
+        [signature appendFormat:@"[%@|%@|%ld|%@|%@|%@|%@|%d|%@|%@|%@|%d|%d|%@]",
+         job.jobId, job.status, (long)job.progress, job.message, job.error, job.errorCode, job.updatedAt,
+         (int)job.cancelRequested, job.result.status, job.result.remotePath, job.inspection.summaryText,
+         (int)job.canCancel, (int)job.canRetry, job.appTitle];
+    }
+    return signature;
 }
 
 - (void)reloadFromMonitor {
@@ -111,9 +131,17 @@
     self.jobs = monitor.jobs;
     self.lastError = monitor.lastError;
     self.loaded = monitor.loaded;
-    if (self.loaded || self.lastError != nil) {
+    if (self.refreshPending && (self.loaded || self.lastError != nil)) {
+        self.refreshPending = NO;
         [self.refreshControl endRefreshing];
     }
+    // Polls fire every ~1.1 s while a job is active: only reload the table when something
+    // visible actually changed, to avoid flicker and scroll jumps.
+    NSString *signature = [self signatureForJobs:self.jobs error:self.lastError loaded:self.loaded];
+    if ([signature isEqualToString:(self.lastSignature ?: @"")]) {
+        return;
+    }
+    self.lastSignature = signature;
     [self rebuildTableHeader];
     [self.tableView reloadData];
     [self updateStateView];
@@ -130,6 +158,7 @@
     if (self.jobs.count > 0) {
         UILabel *intro = RSLabel(@"Suivi en direct du téléchargement, de l'analyse de l'IPA et du transfert vers l'appareil. Les tâches s'exécutent l'une après l'autre.",
                                  RSFont(12.5, UIFontWeightRegular), RSMutedColor(), 0);
+        intro.preferredMaxLayoutWidth = width - 28.0;
         [items addObject:intro];
     }
     if (self.lastError != nil && self.jobs.count > 0) {
@@ -140,6 +169,7 @@
         box.layer.cornerRadius = 10.0;
         box.layer.masksToBounds = YES;
         box.text = [NSString stringWithFormat:@"File momentanément indisponible. %@", self.lastError.localizedDescription ?: @""];
+        box.preferredMaxLayoutWidth = width - 28.0 - 22.0;
         [items addObject:box];
     }
     if (items.count == 0) {
@@ -160,6 +190,9 @@
         [stack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-14.0],
         [stack.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-4.0],
     ]];
+    header.frame = CGRectMake(0, 0, width, 10.0);
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
     CGSize fitting = [header systemLayoutSizeFittingSize:CGSizeMake(width, 0.0)
                                withHorizontalFittingPriority:UILayoutPriorityRequired
                                      verticalFittingPriority:UILayoutPriorityFittingSizeLevel];

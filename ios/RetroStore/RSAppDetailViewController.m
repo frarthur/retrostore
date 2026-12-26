@@ -37,6 +37,7 @@
 @property (nonatomic, strong) RSJob *job;
 @property (nonatomic, strong, nullable) NSTimer *jobTimer;
 @property (nonatomic, assign) BOOL pollingJob;
+@property (nonatomic, assign) BOOL canceling;
 
 // Info / description / screenshots
 @property (nonatomic, strong) RSCardView *infoCard;
@@ -125,6 +126,9 @@
     [super viewWillAppear:animated];
     if (self.job == nil) {
         [self refreshJobFromMonitor];
+    }
+    if (self.job != nil && !self.job.active) {
+        self.canceling = NO;
     }
     if (self.job.active) {
         [self startJobPolling];
@@ -509,9 +513,14 @@
             return;
         }
         [strongSelf applyInstallState];
+        strongSelf.canceling = NO;
         strongSelf.job = response.job;
         [strongSelf updateJobPanel];
-        [strongSelf startJobPolling];
+        // If the user already navigated away (tab switch / back) do not leave a timer running
+        // off-screen: viewWillAppear restarts polling when the detail is shown again.
+        if (strongSelf.view.window != nil) {
+            [strongSelf startJobPolling];
+        }
         [[RSJobMonitor sharedMonitor] refreshNow];
     }];
 }
@@ -522,18 +531,18 @@
 
 - (void)cancelTapped {
     RSJob *job = self.job;
-    if (job == nil || !job.canCancel) {
+    if (job == nil || !job.canCancel || self.canceling) {
         return;
     }
-    self.cancelButton.enabled = NO;
-    [self.cancelButton setTitle:@"Annulation…" forState:UIControlStateNormal];
+    self.canceling = YES;
+    [self updateJobPanel];
     __weak typeof(self) weakSelf = self;
     [[RSAPIClient sharedClient] cancelJobWithId:job.jobId completion:^(RSJob * _Nullable updated, NSError * _Nullable error) {
         RSAppDetailViewController *strongSelf = weakSelf;
         if (strongSelf == nil) {
             return;
         }
-        strongSelf.cancelButton.enabled = YES;
+        strongSelf.canceling = NO;
         if (error != nil) {
             [strongSelf updateJobPanel];
             RSShowAlert(strongSelf, @"Annulation impossible", error.localizedDescription);
@@ -541,10 +550,14 @@
         }
         if (updated != nil) {
             strongSelf.job = updated;
-            [strongSelf updateJobPanel];
         }
+        [strongSelf updateJobPanel];
         [[RSJobMonitor sharedMonitor] refreshNow];
-        [strongSelf pollJob];
+        if (strongSelf.job.active) {
+            [strongSelf pollJob];
+        } else {
+            [strongSelf stopJobPolling];
+        }
     }];
 }
 
@@ -690,9 +703,9 @@
     }
 
     // Buttons
-    self.cancelButton.hidden = !job.canCancel;
-    self.cancelButton.enabled = YES;
-    [self.cancelButton setTitle:@"Annuler" forState:UIControlStateNormal];
+    self.cancelButton.hidden = !(job.canCancel || self.canceling);
+    self.cancelButton.enabled = !self.canceling;
+    [self.cancelButton setTitle:(self.canceling ? @"Annulation…" : @"Annuler") forState:UIControlStateNormal];
     self.retryButton.hidden = !([job canRetry] && !self.installingRequest);
     [self.retryButton setTitle:@"Relancer" forState:UIControlStateNormal];
     self.jobsButton.hidden = NO;

@@ -272,7 +272,7 @@ retrostore/
 ios/                  native iOS app (Objective-C / UIKit, armv7, iOS 9.0+)
   Makefile            cross-build: clang + cctools-port ld64 + ldid + zip + verify
   README.md           sources layout, build and install notes
-  RetroStore/         Info.plist, 19 .m + 15 .h sources, Resources/ (33 generated PNGs)
+  RetroStore/         Info.plist, 19 .m + 18 .h sources, Resources/ (33 generated PNGs)
 scripts/              serve_wsl.sh, serve_windows.ps1, lan_setup.ps1, test_wsl.sh, generate_demo_assets.py,
                       generate_ios_assets.py, build_ios.sh, setup_ios_toolchain.sh, ios_patch_sdk_tbd.py,
                       verify_ios_ipa.py
